@@ -18,7 +18,7 @@ DOM 操作 + スクリーンショットで確認する。userData は実行ご�
 
 ```bash
 node .claude/skills/run-noetelier/smoke.mjs <projectRoot> [relPath]
-# 例: node .claude/skills/run-noetelier/smoke.mjs ~/repos/farming docs/work/work-backlog.md
+# 例: node .claude/skills/run-noetelier/smoke.mjs ~/repos/farming docs/README.md
 ```
 
 `SMOKE OK` と screenshot のパスが出る。**スクショは必ず Read で目視確認する**（真っ白 = 起動失敗）。
@@ -33,10 +33,10 @@ node .claude/skills/run-noetelier/smoke.mjs <projectRoot> [relPath]
 import { launchApp } from './driver.mjs'
 const t = await launchApp({ root: '/path/to/project' })
 try {
-  await t.openByRelPath('docs/work/work-backlog.md') // ツリーを展開しながら開く
-  await t.clickButton('バックログ')                   // 表示テキスト一致でボタン押下
-  console.log(await t.text('.backlog-count'))        // innerText で状態確認
-  await t.clickSelector('.backlog-row.clickable')    // セレクタで DOM click
+  await t.openByRelPath('docs/README.md')            // ツリーを展開しながら開く
+  await t.clickButton('Edit')                        // 表示テキスト一致でボタン押下
+  console.log(await t.text('.pane-title'))           // innerText で状態確認
+  await t.clickSelector('.toc-toggle-btn')           // セレクタで DOM click
   await t.shot('result')                             // スクショ（パスが標準出力に出る）
 } finally {
   await t.close()

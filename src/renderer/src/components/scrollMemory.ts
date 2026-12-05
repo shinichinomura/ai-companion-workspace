@@ -5,7 +5,7 @@ import { useLayoutEffect, useRef } from 'react'
 // コンテンツの高さが違うため、別々に記憶する。
 const positions = new Map<string, number>()
 
-// 記憶のキーを作る。kind は表示種別（'edit' | 'preview' | 'backlog' など）。
+// 記憶のキーを作る。kind は表示種別（'edit' | 'preview' など）。
 export function scrollKey(relPath: string, kind: string): string {
   return `${kind}\0${relPath}`
 }

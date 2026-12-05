@@ -8,9 +8,9 @@
 //   import { launchApp } from './driver.mjs'
 //   const t = await launchApp({ root: '/path/to/project' })
 //   try {
-//     await t.openByRelPath('docs/work/work-backlog.md')
-//     await t.clickButton('バックログ')
-//     await t.shot('backlog')
+//     await t.openByRelPath('docs/README.md')
+//     await t.clickButton('Edit')
+//     await t.shot('edit')
 //   } finally {
 //     await t.close()
 //   }
@@ -97,13 +97,13 @@ export async function launchApp({ root }) {
       await page.waitForTimeout(400)
     },
 
-    // relPath をツリー展開しながら開く（例: 'docs/work/work-backlog.md'）。
+    // relPath をツリー展開しながら開く（例: 'docs/README.md'）。
     async openByRelPath(relPath) {
       for (const seg of relPath.split('/')) await t.clickTree(seg)
       await page.waitForTimeout(300)
     },
 
-    // 表示テキスト一致でボタンをクリックする（Edit / Preview / バックログ 等のトグル類）。
+    // 表示テキスト一致でボタンをクリックする（Edit / Preview 等のトグル類）。
     async clickButton(text) {
       const r = await page.evaluate((tx) => {
         const el = [...document.querySelectorAll('button')].find((e) => e.textContent?.trim() === tx)

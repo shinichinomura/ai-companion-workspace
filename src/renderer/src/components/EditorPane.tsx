@@ -1,10 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useWorkspaceStore, isDirty } from '../store/workspace'
-import { useBacklogStore } from '../store/backlog'
 import MonacoEditor from './MonacoEditor'
 import MarkdownPreview from './MarkdownPreview'
 import CsvPreview from './CsvPreview'
-import BacklogView from './BacklogView'
 import TocRail from './TocRail'
 import { usePreviewToc, useEditorToc } from './useToc'
 import { scrollKey, useScrollMemory } from './scrollMemory'
@@ -51,59 +49,35 @@ function EditorPane({ tabId, onClose }: { tabId: string; onClose: () => void }):
   // Edit / Preview トグルを出せるファイル（Markdown または CSV/TSV）。
   const previewable = markdown || csv
 
-  // 開いているファイルがバックログ索引（.noetelier/backlogs.json で宣言）なら、その定義。
-  const backlogs = useBacklogStore((s) => s.backlogs)
-  const backlogDef = useMemo(
-    () =>
-      markdown && activeFile
-        ? (backlogs.find(
-            (b) => b.activeIndex === activeFile.relPath || b.completedIndex === activeFile.relPath
-          ) ?? null)
-        : null,
-    [markdown, activeFile, backlogs]
-  )
-
-  // Edit / Preview / バックログの表示状態。ストアに持たせずペイン内で管理する。
-  const [view, setView] = useState<'edit' | 'preview' | 'backlog'>('edit')
+  // Edit / Preview の表示状態。ストアに持たせずペイン内で管理する。
+  const [view, setView] = useState<'edit' | 'preview'>('edit')
 
   // Markdown はファイルを開くたびに Preview を既定モードにする（読む用途が主のため）。
-  // 'backlog' のときは維持する（索引に「戻る」で復帰したときバックログモードを再現するため）。
   // 検索結果からのジャンプ時は後段の effect が Edit に切り替えるので、そちらが優先される。
   const relPath = activeFile?.relPath ?? null
   useEffect(() => {
-    if (markdown) setView((v) => (v === 'backlog' ? v : 'preview'))
+    if (markdown) setView('preview')
   }, [relPath, markdown])
-
-  // 索引でないファイルでは 'backlog' を既定モード（Markdown は Preview、それ以外は Edit）として
-  // 表示する。state はリセットしないので、バックログから詳細ファイルを開いて「戻る」で索引に
-  // 復帰したときにバックログモードが再現される。
-  const effectiveView: 'edit' | 'preview' | 'backlog' =
-    view === 'backlog' && backlogDef == null ? (markdown ? 'preview' : 'edit') : view
-  const backlogMode = effectiveView === 'backlog'
 
   // 目次（TOC）の情報源はモードで異なる。Preview は描画済み DOM（.pane-body 内）、
   // Edit は Monaco のソース行番号を使う。どちらも同じ TocRail で右上にフローティング表示する。
   const paneBodyRef = useRef<HTMLDivElement>(null)
   const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null)
-  const previewMode = markdown && effectiveView === 'preview'
-  const editMode = markdown && effectiveView === 'edit'
+  const previewMode = markdown && view === 'preview'
+  const editMode = markdown && view === 'edit'
   const content = activeFile?.content ?? ''
   const previewToc = usePreviewToc(paneBodyRef, content, previewMode)
   const editorToc = useEditorToc(editor, content, editMode)
   const toc = previewMode ? previewToc : editorToc
 
-  // .pane-body 自身がスクロールする表示（Markdown/CSV プレビュー・バックログ）では、
+  // .pane-body 自身がスクロールする表示（Markdown/CSV プレビュー）では、
   // ファイルごとのスクロール位置を覚えて復元する（記憶がなければ先頭）。
   // Monaco は内部でスクロールするため MonacoEditor 側で同様に扱う。
   const bodyScrolls =
-    activeFile != null &&
-    !activeFile.isBinary &&
-    ((backlogMode && backlogDef != null) ||
-      (markdown && effectiveView === 'preview') ||
-      (csv && effectiveView === 'preview'))
+    activeFile != null && !activeFile.isBinary && previewable && view === 'preview'
   useScrollMemory(
     paneBodyRef,
-    bodyScrolls && activeFile ? scrollKey(activeFile.relPath, effectiveView) : null
+    bodyScrolls && activeFile ? scrollKey(activeFile.relPath, view) : null
   )
 
   // このタブに対するジャンプ指示（検索結果クリック等）。対象が今このタブで開いているファイルのときだけ有効。
@@ -164,28 +138,20 @@ function EditorPane({ tabId, onClose }: { tabId: string; onClose: () => void }):
             {previewable && (
               <span className="view-toggle">
                 <button
-                  className={`view-toggle-btn${effectiveView === 'edit' ? ' active' : ''}`}
+                  className={`view-toggle-btn${view === 'edit' ? ' active' : ''}`}
                   onClick={() => setView('edit')}
                 >
                   Edit
                 </button>
                 <button
-                  className={`view-toggle-btn${effectiveView === 'preview' ? ' active' : ''}`}
+                  className={`view-toggle-btn${view === 'preview' ? ' active' : ''}`}
                   onClick={() => setView('preview')}
                 >
                   Preview
                 </button>
-                {backlogDef && (
-                  <button
-                    className={`view-toggle-btn${effectiveView === 'backlog' ? ' active' : ''}`}
-                    onClick={() => setView('backlog')}
-                  >
-                    バックログ
-                  </button>
-                )}
               </span>
             )}
-            {markdown && !backlogMode && (
+            {markdown && (
               <button
                 className={`toc-toggle-btn${tocOpen ? ' active' : ''}`}
                 onClick={toggleToc}
@@ -235,26 +201,16 @@ function EditorPane({ tabId, onClose }: { tabId: string; onClose: () => void }):
       )}
       <div
         ref={paneBodyRef}
-        className={`pane-body${(previewable && effectiveView === 'preview') || backlogMode ? '' : ' editor-body'}`}
+        className={`pane-body${previewable && view === 'preview' ? '' : ' editor-body'}`}
       >
         {!activeFile ? (
           <div className="placeholder">ファイルが選択されていません</div>
         ) : activeFile.isBinary ? (
           <div className="placeholder">バイナリまたは巨大なファイルのため表示できません</div>
-        ) : backlogMode && backlogDef ? (
-          // バックログ索引の統合ビュー。編集中の最新内容（content）を解析して表示する。
-          <BacklogView
-            def={backlogDef}
-            openRelPath={activeFile.relPath}
-            tabId={tabId}
-            content={activeFile.content}
-            // 索引ファイルを切り替えたら（アクティブ⇄完了など）フィルタ等の内部状態をリセットする。
-            key={activeFile.relPath}
-          />
-        ) : markdown && effectiveView === 'preview' ? (
+        ) : markdown && view === 'preview' ? (
           // 編集中の最新内容（content）をプレビューする。
           <MarkdownPreview content={activeFile.content} relPath={activeFile.relPath} />
-        ) : csv && effectiveView === 'preview' ? (
+        ) : csv && view === 'preview' ? (
           // 編集中の最新内容（content）をテーブルとしてプレビューする。
           <CsvPreview content={activeFile.content} relPath={activeFile.relPath} />
         ) : (
@@ -278,7 +234,7 @@ function EditorPane({ tabId, onClose }: { tabId: string; onClose: () => void }):
         )}
       </div>
       {/* 目次はペイン全体の右上にフローティング表示する（.pane-body の外＝スクロール非追従）。 */}
-      {markdown && !backlogMode && tocOpen && toc.headings.length > 0 && (
+      {markdown && tocOpen && toc.headings.length > 0 && (
         <div className="toc-float">
           <TocRail headings={toc.headings} activeKey={toc.activeKey} onJump={toc.jump} />
         </div>
