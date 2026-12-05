@@ -577,6 +577,9 @@ interface WorkspaceState {
   reloadFromDisk: (relPath: string) => Promise<void>
   // 外部変更の衝突通知を閉じる（自分の編集を保持する）。
   dismissExternalChange: (relPath: string) => void
+  // 指定フォルダ直下（dirRelPath。'' は project root 直下）に空のファイルを作成し、エディタで開く。
+  // 同名の項目がある・名前が不正な場合は例外。
+  createFile: (dirRelPath: string, name: string) => Promise<void>
   // ファイル/フォルダをリネームする。開いているファイルが対象（配下含む）なら追従させる。
   // ツリー自体は file watcher の変更通知で更新される。
   renamePath: (relPath: string, newName: string) => Promise<void>
@@ -990,6 +993,25 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   // 外部変更の衝突 / 削除通知を閉じる（自分の編集を保持する）。
   dismissExternalChange: (relPath: string) => {
     patchFile(relPath, { externallyChanged: false, externallyDeleted: false })
+  },
+
+  // 指定フォルダ直下に空のファイルを作成し、エディタで開く。
+  createFile: async (dirRelPath: string, name: string) => {
+    // 応答を待つ間にフォルダが切り替わっていたら、新しい root のツリーへは反映しない。
+    const rootAtRequest = get().root
+    const result = await window.api.createFile({ dirRelPath, name })
+    if (get().root !== rootAtRequest) return
+    // ツリーは file watcher の通知でも更新されるが、通知には遅延があり、監視停止中
+    // （ファイル数超過）は届かない。作成先のフォルダだけここで読み直してすぐ見えるようにする。
+    try {
+      const children = await window.api.readDir({ relPath: dirRelPath })
+      if (get().root !== rootAtRequest) return
+      set((state) => ({ childrenByDir: { ...state.childrenByDir, [dirRelPath]: children } }))
+    } catch {
+      // 読み直しの失敗は作成自体に影響しないため無視する（watcher の通知に任せる）。
+    }
+    void get().refreshGitStatus()
+    await openFileInternal(result.relPath, baseName(result.relPath), get, set)
   },
 
   // ファイル/フォルダをリネームする。

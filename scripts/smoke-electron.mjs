@@ -71,6 +71,11 @@ try {
   assert.equal((await api('readFile', { relPath: 'README.md' })).content, '# Noetelier smoke test\n\nOriginal content.\n')
   await api('writeFile', { relPath: 'saved.txt', content: 'Saved by IPC.\n' })
   assert.equal(await readFile(join(project, 'saved.txt'), 'utf8'), 'Saved by IPC.\n')
+  // 新規ファイル作成: 空のファイルができ、同名の既存ファイルは上書きしない。
+  assert.deepEqual(await api('createFile', { dirRelPath: '', name: 'created.txt' }), { relPath: 'created.txt' })
+  assert.equal(await readFile(join(project, 'created.txt'), 'utf8'), '')
+  await assert.rejects(api('createFile', { dirRelPath: '', name: 'saved.txt' }), /同名の項目が既に存在します/)
+  assert.equal(await readFile(join(project, 'saved.txt'), 'utf8'), 'Saved by IPC.\n')
   const search = await api('searchInFiles', { query: 'Original content', caseSensitive: true, wholeWord: false, regex: false })
   assert.equal(search.totalMatches, 1)
 
@@ -129,7 +134,7 @@ try {
       (await webContents.fromId(id).capturePage()).toPNG().toString('base64'), rendererId)
     await writeFile(process.env.NOETELIER_SMOKE_SCREENSHOT, Buffer.from(encoded, 'base64'))
   }
-  console.log('OK: 画面起動 / preload / フォルダ表示 / 読み書き / 検索 / Markdown / 外部変更 / PTY 起動・入出力・終了')
+  console.log('OK: 画面起動 / preload / フォルダ表示 / 読み書き / 新規ファイル作成 / 検索 / Markdown / 外部変更 / PTY 起動・入出力・終了')
 } finally {
   if (application) await application.close()
   await rm(temporary, { recursive: true, force: true })

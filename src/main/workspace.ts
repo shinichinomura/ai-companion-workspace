@@ -23,6 +23,8 @@ import {
   type SearchFileResult,
   type SearchResult,
   type OpenPathRequest,
+  type CreateFileRequest,
+  type CreateFileResult,
   type RenamePathRequest,
   type RenamePathResult,
   type DeletePathRequest,
@@ -750,6 +752,35 @@ function parentRelDir(relPath: string): string {
   return idx === -1 ? '' : relPath.slice(0, idx)
 }
 
+// 指定フォルダ直下に空のテキストファイルを新規作成する。作成したファイルの root 相対パスを返す。
+// name にパス区切りを含む（= 別階層への作成）場合は拒否する。project root 外は resolveWithinRoot が拒否する。
+async function handleCreateFile(
+  e: Electron.IpcMainInvokeEvent,
+  req: CreateFileRequest
+): Promise<CreateFileResult> {
+  const name = req.name.trim()
+  if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
+    throw new Error(`不正な名前です: ${req.name}`)
+  }
+  const absDir = resolveWithinRoot(e.sender.id, req.dirRelPath)
+  const stat = await fs.stat(absDir)
+  if (!stat.isDirectory()) {
+    throw new Error(`フォルダではありません: ${req.dirRelPath}`)
+  }
+  const relPath = req.dirRelPath ? `${req.dirRelPath}/${name}` : name
+  const abs = resolveWithinRoot(e.sender.id, relPath)
+  try {
+    // 'wx' は同名の項目があると失敗する。存在確認と作成を 1 回で行い、既存ファイルを上書きしない。
+    await fs.writeFile(abs, '', { encoding: 'utf8', flag: 'wx' })
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new Error(`同名の項目が既に存在します: ${name}`)
+    }
+    throw err
+  }
+  return { relPath }
+}
+
 // ファイル/フォルダを同階層でリネームする。新しい root 相対パスを返す。
 // newName にパス区切りを含む（= 別階層への移動）場合は拒否する。
 async function handleRenamePath(
@@ -840,6 +871,7 @@ export function registerWorkspaceHandlers(): void {
   ipcMain.handle(IpcChannel.WriteFile, handleWriteFile)
   ipcMain.handle(IpcChannel.SearchInFiles, handleSearch)
   ipcMain.handle(IpcChannel.OpenPath, handleOpenPath)
+  ipcMain.handle(IpcChannel.CreateFile, handleCreateFile)
   ipcMain.handle(IpcChannel.RenamePath, handleRenamePath)
   ipcMain.handle(IpcChannel.DeletePath, handleDeletePath)
   ipcMain.handle(IpcChannel.RevealPath, handleRevealPath)

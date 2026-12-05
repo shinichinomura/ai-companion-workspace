@@ -22,6 +22,8 @@ export const IpcChannel = {
   SearchInFiles: 'workspace:search',
   // バイナリ/巨大ファイルを OS の既定アプリ（関連付け）で開く。
   OpenPath: 'workspace:open-path',
+  // 指定フォルダ直下に空のテキストファイルを新規作成する。
+  CreateFile: 'workspace:create-file',
   // ファイル/フォルダをリネームする。
   RenamePath: 'workspace:rename-path',
   // ファイル/フォルダをゴミ箱へ移動する（main 側で確認ダイアログを出す）。
@@ -360,6 +362,18 @@ export interface OpenPathRequest {
   relPath: string
 }
 
+// createFile のリクエスト。dirRelPath は作成先フォルダ（root 相対。'' は project root 直下）、
+// name はそのフォルダ直下に作るファイル名（パス区切りは含められない）。
+export interface CreateFileRequest {
+  dirRelPath: string
+  name: string
+}
+
+// createFile の結果。relPath は作成したファイルの root 相対パス。
+export interface CreateFileResult {
+  relPath: string
+}
+
 // renamePath のリクエスト。relPath は対象（root 相対）、newName は同階層での新しい名前。
 export interface RenamePathRequest {
   relPath: string
@@ -510,6 +524,9 @@ export interface WorkspaceApi {
   searchInFiles: (req: SearchRequest) => Promise<SearchResult>
   // バイナリ/巨大ファイルを OS の既定アプリで開く。戻り値は失敗時のエラーメッセージ（成功時は空文字）。
   openPath: (req: OpenPathRequest) => Promise<string>
+  // 指定フォルダ直下に空のテキストファイルを新規作成する。作成したファイルの root 相対パスを返す。
+  // 同名の項目が既にある・名前が不正な場合は例外（既存ファイルは上書きしない）。
+  createFile: (req: CreateFileRequest) => Promise<CreateFileResult>
   // ファイル/フォルダをリネームする。新しい root 相対パスを返す。失敗時は例外。
   renamePath: (req: RenamePathRequest) => Promise<RenamePathResult>
   // ファイル/フォルダをゴミ箱へ移動する。main 側で確認ダイアログを出す。

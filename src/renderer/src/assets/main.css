@@ -530,6 +530,13 @@ body {
   white-space: nowrap;
 }
 
+/* project root を対象にコンテキストメニューを開いている間は、ツリーの行（.tree-row.menu-target）と
+   同じ枠線でフォルダ名を示す。枠が文字に被らないよう、外側へ広げて描く。 */
+.explorer-title.menu-target {
+  box-shadow: 0 0 0 1px var(--accent);
+  border-radius: 3px;
+}
+
 .btn {
   flex: 0 0 auto;
   font-size: 11px;

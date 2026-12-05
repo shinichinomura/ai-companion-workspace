@@ -33,6 +33,12 @@ interface ExplorerInteraction {
   commitRename: (relPath: string, newName: string) => void
   // リネームを取りやめる。
   cancelRename: () => void
+  // 新規ファイルの名前を入力中の作成先フォルダ relPath（'' は project root 直下）。null = 入力中でない。
+  creatingIn: string | null
+  // 新規ファイルの作成を確定する（名前が空なら何もしない）。
+  commitCreate: (dirRelPath: string, name: string) => void
+  // 新規ファイルの作成を取りやめる。
+  cancelCreate: () => void
 }
 
 const ExplorerContext = createContext<ExplorerInteraction | null>(null)
@@ -53,6 +59,13 @@ function parentDir(relPath: string): string {
 function baseName(relPath: string): string {
   const idx = relPath.lastIndexOf('/')
   return idx === -1 ? relPath : relPath.slice(idx + 1)
+}
+
+// IPC 経由の例外は Electron が "Error invoking remote method '<channel>': Error: " を前置する。
+// ダイアログには main が投げた本文だけを出す。
+function ipcErrorMessage(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err)
+  return message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '')
 }
 
 // ディレクトリ先・名前順のソート（readDir と同じ規則）。
@@ -116,13 +129,16 @@ interface TreeProps {
   changedDirs: Set<string>
 }
 
-// リネーム時のインライン入力欄。開いた瞬間に拡張子を除いた部分を選択する（VSCode 同様）。
-function RenameInput({
+// リネーム・新規ファイル作成で使う、名前のインライン入力欄。
+// 開いた瞬間に拡張子を除いた部分を選択する（VSCode 同様）。新規作成時は initialName を空で渡す。
+function NameInput({
   initialName,
+  placeholder,
   onCommit,
   onCancel
 }: {
   initialName: string
+  placeholder?: string
   onCommit: (newName: string) => void
   onCancel: () => void
 }): JSX.Element {
@@ -159,6 +175,7 @@ function RenameInput({
       ref={ref}
       className="tree-rename-input"
       defaultValue={initialName}
+      placeholder={placeholder}
       spellCheck={false}
       // 行クリック（開く・展開）に伝播させない。
       onClick={(e) => e.stopPropagation()}
@@ -176,6 +193,32 @@ function RenameInput({
   )
 }
 
+// 新規ファイルの名前を入力する仮の行。作成先フォルダの子の先頭に表示する。
+// flat は「変更ファイルのみ表示」モード用で、他の行に合わせて展開マークの幅を取らない。
+function NewFileRow({
+  dirRelPath,
+  depth,
+  flat = false
+}: {
+  dirRelPath: string
+  depth: number
+  flat?: boolean
+}): JSX.Element {
+  const { commitCreate, cancelCreate } = useExplorer()
+  return (
+    <div className="tree-row" style={{ paddingLeft: 8 + depth * 14 }}>
+      {!flat && <span className="tree-twisty" />}
+      <span className="tree-icon">📄</span>
+      <NameInput
+        initialName=""
+        placeholder="ファイル名"
+        onCommit={(name) => commitCreate(dirRelPath, name)}
+        onCancel={cancelCreate}
+      />
+    </div>
+  )
+}
+
 // ツリーの 1 ノード。ディレクトリは展開状態に応じて子を再帰描画する。
 function TreeNode({ node, depth, statuses, changedDirs }: TreeProps): JSX.Element {
   const expandedDirs = useWorkspaceStore((s) => s.expandedDirs)
@@ -184,7 +227,8 @@ function TreeNode({ node, depth, statuses, changedDirs }: TreeProps): JSX.Elemen
   const showHidden = useWorkspaceStore((s) => s.showHidden)
   const toggleDir = useWorkspaceStore((s) => s.toggleDir)
   const openFile = useWorkspaceStore((s) => s.openFile)
-  const { openMenu, renamingPath, menuTargetPath, commitRename, cancelRename } = useExplorer()
+  const { openMenu, renamingPath, menuTargetPath, commitRename, cancelRename, creatingIn } =
+    useExplorer()
 
   const isExpanded = node.isDirectory && expandedDirs.has(node.relPath)
   const isActive = !node.isDirectory && activeFile?.relPath === node.relPath
@@ -200,6 +244,8 @@ function TreeNode({ node, depth, statuses, changedDirs }: TreeProps): JSX.Elemen
   const isRenaming = renamingPath === node.relPath
   // この行を対象にコンテキストメニューを開いているか。
   const isMenuTarget = menuTargetPath === node.relPath
+  // このフォルダ直下に作る新規ファイルの名前を入力中か（入力行は展開した子の先頭に出す）。
+  const isCreatingHere = isExpanded && creatingIn === node.relPath
 
   // ラベル（ファイル名）の色クラス。
   const labelClass = status
@@ -243,7 +289,7 @@ function TreeNode({ node, depth, statuses, changedDirs }: TreeProps): JSX.Elemen
         <span className="tree-twisty">{node.isDirectory ? (isExpanded ? '▾' : '▸') : ''}</span>
         <span className="tree-icon">{node.isDirectory ? '📁' : '📄'}</span>
         {isRenaming ? (
-          <RenameInput
+          <NameInput
             initialName={node.name}
             onCommit={(newName) => commitRename(node.relPath, newName)}
             onCancel={cancelRename}
@@ -257,6 +303,7 @@ function TreeNode({ node, depth, statuses, changedDirs }: TreeProps): JSX.Elemen
           </span>
         )}
       </div>
+      {isCreatingHere && <NewFileRow dirRelPath={node.relPath} depth={depth + 1} />}
       {renderedChildren.map((child) => (
         <TreeNode
           key={child.relPath}
@@ -326,7 +373,7 @@ function ChangedFileRow({ entry }: { entry: ChangedEntry }): JSX.Element {
     >
       <span className="tree-icon">📄</span>
       {isRenaming ? (
-        <RenameInput
+        <NameInput
           initialName={name}
           onCommit={(newName) => commitRename(relPath, newName)}
           onCancel={cancelRename}
@@ -586,6 +633,8 @@ function FileExplorer(): JSX.Element {
   const setShowOnlyChanged = useWorkspaceStore((s) => s.setShowOnlyChanged)
   const gitStatuses = useWorkspaceStore((s) => s.gitStatuses)
   const renamePath = useWorkspaceStore((s) => s.renamePath)
+  const createFile = useWorkspaceStore((s) => s.createFile)
+  const toggleDir = useWorkspaceStore((s) => s.toggleDir)
   const bookmarks = useWorkspaceStore((s) => s.bookmarks)
   const addBookmark = useWorkspaceStore((s) => s.addBookmark)
   const removeBookmark = useWorkspaceStore((s) => s.removeBookmark)
@@ -595,10 +644,20 @@ function FileExplorer(): JSX.Element {
   // 右クリックメニューの状態（null = 非表示）と、リネーム編集中の relPath。
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [renamingPath, setRenamingPath] = useState<string | null>(null)
+  // 新規ファイルの名前を入力中の作成先フォルダ（'' は project root 直下）。null = 入力中でない。
+  const [creatingIn, setCreatingIn] = useState<string | null>(null)
 
   const openMenu = useCallback((node: FileNode, x: number, y: number) => {
     setMenu({ node, x, y })
   }, [])
+
+  // project root そのものを対象にメニューを開く（ヘッダー・ツリーの余白の右クリック）。
+  // ルートはツリーに行を持たないため、relPath '' のフォルダとして扱う。
+  const openRootMenu = (e: React.MouseEvent): void => {
+    if (!rootName) return
+    e.preventDefault()
+    openMenu({ relPath: '', name: rootName, isDirectory: true }, e.clientX, e.clientY)
+  }
 
   const cancelRename = useCallback(() => setRenamingPath(null), [])
 
@@ -611,10 +670,45 @@ function FileExplorer(): JSX.Element {
       if (!trimmed || trimmed === currentName) return
       void renamePath(relPath, trimmed).catch((err) => {
         // 失敗（同名衝突・不正名など）はダイアログで知らせる。
-        window.alert(err instanceof Error ? err.message : String(err))
+        window.alert(ipcErrorMessage(err))
       })
     },
     [renamePath]
+  )
+
+  // 新規ファイルの名前入力を始める。入力行は作成先フォルダの子として描画するので、
+  // 畳まれていれば先に展開する（project root は常に表示されている）。
+  const startCreate = useCallback(
+    async (dirRelPath: string) => {
+      if (dirRelPath !== '' && !useWorkspaceStore.getState().expandedDirs.has(dirRelPath)) {
+        try {
+          await toggleDir(dirRelPath)
+        } catch (err) {
+          // フォルダを読めない（削除済み・権限なし等）場合は作成に進まない。
+          window.alert(ipcErrorMessage(err))
+          return
+        }
+      }
+      setRenamingPath(null)
+      setCreatingIn(dirRelPath)
+    },
+    [toggleDir]
+  )
+
+  const cancelCreate = useCallback(() => setCreatingIn(null), [])
+
+  const commitCreate = useCallback(
+    (dirRelPath: string, name: string) => {
+      setCreatingIn(null)
+      const trimmed = name.trim()
+      // 空のまま確定・フォーカスを外した場合は何も作らない。
+      if (!trimmed) return
+      void createFile(dirRelPath, trimmed).catch((err) => {
+        // 失敗（同名衝突・不正名など）はダイアログで知らせる。
+        window.alert(ipcErrorMessage(err))
+      })
+    },
+    [createFile]
   )
 
   const interaction = useMemo<ExplorerInteraction>(
@@ -623,9 +717,12 @@ function FileExplorer(): JSX.Element {
       renamingPath,
       menuTargetPath: menu?.node.relPath ?? null,
       commitRename,
-      cancelRename
+      cancelRename,
+      creatingIn,
+      commitCreate,
+      cancelCreate
     }),
-    [openMenu, renamingPath, menu, commitRename, cancelRename]
+    [openMenu, renamingPath, menu, commitRename, cancelRename, creatingIn, commitCreate, cancelCreate]
   )
 
   // アクティブなターミナルへ `@パス` 参照を挿入する関数（TerminalPane が登録）。
@@ -635,6 +732,10 @@ function FileExplorer(): JSX.Element {
   const menuItems = useMemo<MenuItem[]>(() => {
     if (!menu) return []
     const { relPath, isDirectory } = menu.node
+    // project root（ヘッダー・ツリーの余白の右クリック）は、直下への新規ファイル作成だけを出す。
+    if (relPath === '') {
+      return [{ label: '新規ファイル', onSelect: () => void startCreate('') }]
+    }
     const items: MenuItem[] = [
       // ターミナルの claude へ渡すため、入力欄に `@パス` を挿入する（改行は付けない＝送信はユーザー任せ）。
       {
@@ -642,6 +743,10 @@ function FileExplorer(): JSX.Element {
         onSelect: () => insertMention?.(relPath, isDirectory)
       }
     ]
+    // フォルダのみ対象。その直下に空のファイルを作る（名前はツリー上の入力欄で決める）。
+    if (isDirectory) {
+      items.push({ label: '新規ファイル', onSelect: () => void startCreate(relPath) })
+    }
     // ファイルのみ対象。新しいタブで開く（⌥クリックでも可）。
     if (!isDirectory) {
       items.push({
@@ -664,7 +769,7 @@ function FileExplorer(): JSX.Element {
       { label: 'パスをコピー', onSelect: () => void window.api.copyPath({ relPath }) }
     )
     return items
-  }, [menu, insertMention, bookmarks, addBookmark, removeBookmark, openFileByRelPath])
+  }, [menu, insertMention, bookmarks, addBookmark, removeBookmark, openFileByRelPath, startCreate])
 
   // 変更を含むフォルダ集合は statuses が変わったときだけ作り直す。
   const changedDirs = useMemo(() => computeChangedDirs(gitStatuses), [gitStatuses])
@@ -683,8 +788,10 @@ function FileExplorer(): JSX.Element {
   return (
     <ExplorerContext.Provider value={interaction}>
       <div className="pane-inner">
-        <div className="pane-header explorer-header">
-          <span className="explorer-title">{rootName ?? 'Explorer'}</span>
+        <div className="pane-header explorer-header" onContextMenu={openRootMenu}>
+          <span className={`explorer-title${menu?.node.relPath === '' ? ' menu-target' : ''}`}>
+            {rootName ?? 'Explorer'}
+          </span>
           {rootName && (
             <div className="explorer-actions">
               <button
@@ -727,21 +834,32 @@ function FileExplorer(): JSX.Element {
           </div>
         )}
         {/* フォントサイズは zoom で拡縮する（行の高さ・アイコン・余白もまとめて比例する）。 */}
-        <div className="pane-body tree" style={{ zoom: explorerFontSize / DEFAULT_FONT_SIZES.explorer }}>
+        <div
+          className="pane-body tree"
+          style={{ zoom: explorerFontSize / DEFAULT_FONT_SIZES.explorer }}
+          // 行の無い余白の右クリックは project root を対象にする（行の上は各行のメニューに任せる）。
+          onContextMenu={(e) => {
+            if (e.target === e.currentTarget) openRootMenu(e)
+          }}
+        >
           {rootNodes == null ? (
             <RecentFolders />
           ) : showOnlyChanged ? (
-            changedEntries.length > 0 ? (
-              changedEntries.map((entry) => (
-                <ChangedFileRow key={entry.relPath} entry={entry} />
-              ))
-            ) : (
-              <div className="placeholder">変更されたファイルはありません</div>
-            )
+            <>
+              {creatingIn === '' && <NewFileRow dirRelPath="" depth={0} flat />}
+              {changedEntries.length > 0 ? (
+                changedEntries.map((entry) => (
+                  <ChangedFileRow key={entry.relPath} entry={entry} />
+                ))
+              ) : (
+                <div className="placeholder">変更されたファイルはありません</div>
+              )}
+            </>
           ) : (
             <>
               <Bookmarks />
               <RecentFiles />
+              {creatingIn === '' && <NewFileRow dirRelPath="" depth={0} />}
               {rootNodes.map((node) => (
                 <TreeNode
                   key={node.relPath}
