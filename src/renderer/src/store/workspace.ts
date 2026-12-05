@@ -284,6 +284,23 @@ function patchFile(relPath: string, patch: Partial<OpenFile>): void {
   })
 }
 
+// 開いているファイルのディスク上の内容が、最後に読み込み／保存した内容（savedContent）と異なるか。
+// 読めない・バイナリになった場合は、外部変更を見落とさないよう「異なる」とみなす。
+async function diskDiffersFromSaved(
+  relPath: string,
+  get: () => WorkspaceState
+): Promise<boolean> {
+  try {
+    const result = await window.api.readFile({ relPath })
+    // 読み込みを待つ間に保存されていることがあるため、比較相手は読み込み後に取り直す。
+    const file = get().files[relPath]
+    if (!file) return false
+    return result.isBinary || result.content !== file.savedContent
+  } catch {
+    return true
+  }
+}
+
 // タブのファイル履歴を delta（-1: 戻る / +1: 進む）だけ移動して、そのファイルを開く。
 // 端にいるときは何もしない。履歴は書き換えず、位置だけ動かす。
 async function moveHistory(
@@ -939,7 +956,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       if (change.kind === 'change' || change.kind === 'add') {
         if (isDirty(file)) {
           // dirty: 上書きせず衝突を通知する（spec 受け入れ条件 4.4）。
-          patchFile(file.relPath, { externallyChanged: true })
+          // ただし自分の保存・新規作成の通知も、続けて入力した後に届くとここへ来る。
+          // ディスクの内容が最後に読み込み／保存した内容のままなら外部変更ではないので通知しない。
+          if (await diskDiffersFromSaved(file.relPath, get)) {
+            patchFile(file.relPath, { externallyChanged: true })
+          }
         } else {
           // not dirty: 自動でディスクの内容に追従する。
           await get().reloadFromDisk(file.relPath)
