@@ -6,6 +6,7 @@ import type {
   OpenFolderResult,
   WatchStatus
 } from '../../../shared/ipc'
+import { loadDesks, makeDesk, saveDesks, type Desk, type SavedDesks } from './desk'
 
 // 開いているファイル（バッファ）の状態。relPath をキーにストアで 1 つだけ持つ。
 // 同じファイルが複数のタブ（履歴の移動で起こりうる）に現れても内容（編集・dirty 状態）は共有される。
@@ -28,6 +29,8 @@ export interface OpenFile {
 // （アプリ全体のプロジェクトタブとは別物。こちらは中央のエディタ内のタブ。）
 export interface EditorTab {
   id: string
+  // 所属するデスク。
+  deskId: string
   // 表示しているファイルの relPath。未選択は null。
   relPath: string | null
   // ファイル履歴（戻る/進む）。historyIndex が現在位置。空のときは -1。
@@ -61,9 +64,10 @@ let revealSeq = 0
 
 // エディタタブ ID を採番するカウンタ。
 let tabSeq = 0
-function newTab(relPath: string | null = null): EditorTab {
+function newTab(deskId: string, relPath: string | null = null): EditorTab {
   return {
     id: `tab-${++tabSeq}`,
+    deskId,
     relPath,
     history: relPath ? [relPath] : [],
     historyIndex: relPath ? 0 : -1
@@ -112,14 +116,16 @@ export function isDirty(file: OpenFile | null): boolean {
   return file != null && !file.isBinary && file.content !== file.savedContent
 }
 
-// アクティブなタブで開いているファイル。未選択は null。
+// 表示中のデスクのアクティブなタブで開いているファイル。未選択は null。
 // ターミナルの「@」やエクスプローラーのハイライトなど、「いま見ているファイル」を参照する側が使う。
 export function selectActiveFile(s: {
   files: Record<string, OpenFile>
   tabs: EditorTab[]
-  activeTabId: string
+  activeDeskId: string
+  activeTabIds: Record<string, string>
 }): OpenFile | null {
-  const tab = s.tabs.find((t) => t.id === s.activeTabId)
+  const tabId = s.activeTabIds[s.activeDeskId]
+  const tab = s.tabs.find((t) => t.id === tabId)
   return tab?.relPath ? (s.files[tab.relPath] ?? null) : null
 }
 
@@ -151,26 +157,24 @@ type StateSetter = (
   partial: Partial<WorkspaceState> | ((state: WorkspaceState) => Partial<WorkspaceState>)
 ) => void
 
-// ファイルを開く先のタブを決める。
+// ファイルを開く先のタブを、指定デスクの中から決める。
 // そのファイルを既に開いているタブがあればそこへ切り替える（同じファイルのタブを重複させない）。
 // なければ、newTab のときは新しいタブをアクティブの右隣に作り、通常はアクティブタブを置き換える。
 // 新規タブを作る場合は、挿入後の tabs も返す。
 function resolveTarget(
   state: WorkspaceState,
+  deskId: string,
   relPath: string,
   newTabRequested: boolean | undefined
 ): { tabId: string; tabs: EditorTab[] } {
-  const { tabs, activeTabId } = state
-  const existing = tabs.find((t) => t.relPath === relPath)
+  const { tabs, activeTabIds } = state
+  const existing = tabs.find((t) => t.deskId === deskId && t.relPath === relPath)
   if (existing) return { tabId: existing.id, tabs }
-  const activeIndex = Math.max(
-    0,
-    tabs.findIndex((t) => t.id === activeTabId)
-  )
-  if (!newTabRequested) return { tabId: tabs[activeIndex].id, tabs }
-  const created = newTab()
+  const activeId = activeTabIds[deskId]
+  if (!newTabRequested) return { tabId: activeId, tabs }
+  const created = newTab(deskId)
   const next = [...tabs]
-  next.splice(activeIndex + 1, 0, created)
+  next.splice(tabs.findIndex((t) => t.id === activeId) + 1, 0, created)
   return { tabId: created.id, tabs: next }
 }
 
@@ -190,6 +194,8 @@ async function openFileInternal(
     newTab?: boolean
     // 履歴移動（戻る/進む）で特定のタブを対象にするときに指定する。
     tabId?: string
+    // 開く先のデスク。省略時は呼び出し時点で表示中のデスク。
+    deskId?: string
     // 指定があれば、開いたあとにエディタをその行・列へスクロールし、範囲を選択する。
     reveal?: { line: number; column: number; length: number }
     // 前回セッションの復元による自動オープン。「最近開いたファイル」へは記録せず、
@@ -198,7 +204,10 @@ async function openFileInternal(
   } = {}
 ): Promise<void> {
   const { recordHistory = true, newTab: openInNewTab, tabId, reveal, restore = false } = options
-  // 既に（他のタブを含め）開いているバッファは読み直さず再利用する。
+  // 読み込みを待つ間にデスクが切り替わっても、指示した時点のデスクに開く。
+  const deskId =
+    get().tabs.find((t) => t.id === tabId)?.deskId ?? options.deskId ?? get().activeDeskId
+  // 既に（他のタブ・デスクを含め）開いているバッファは読み直さず再利用する。
   // ディスクから読み直すと、別タブで編集中の内容を失ってしまうため。
   let buffer: OpenFile | undefined = get().files[relPath]
   if (!buffer) {
@@ -218,11 +227,16 @@ async function openFileInternal(
       isBinary: result.isBinary
     }
   }
-  const opened = buffer
+  const loaded = buffer
   set((state) => {
-    // 履歴移動で指定されたタブが（待っている間に）閉じられていたら何もしない。
+    // 待っている間に対象のデスクや、履歴移動で指定されたタブが閉じられていたら何もしない。
+    if (!state.desks.some((d) => d.id === deskId)) return {}
     if (tabId && !state.tabs.some((p) => p.id === tabId)) return {}
-    const target = tabId ? { tabId, tabs: state.tabs } : resolveTarget(state, relPath, openInNewTab)
+    // 待っている間に別のデスクで開かれ編集されたバッファがあれば、そちらを優先する。
+    const opened = state.files[relPath] ?? loaded
+    const target = tabId
+      ? { tabId, tabs: state.tabs }
+      : resolveTarget(state, deskId, relPath, openInNewTab)
     const tabs = target.tabs.map((p) => {
       if (p.id !== target.tabId) return p
       const moved = { ...p, relPath }
@@ -231,7 +245,7 @@ async function openFileInternal(
     return {
       files: pruneFiles({ ...state.files, [relPath]: opened }, tabs),
       tabs,
-      activeTabId: target.tabId,
+      activeTabIds: { ...state.activeTabIds, [deskId]: target.tabId },
       // 復元による自動オープンではペインを開き直さない。
       fileOpenSeq: restore ? state.fileOpenSeq : state.fileOpenSeq + 1,
       // テキストとして開けたときだけジャンプ指示を積む（バイナリは reveal しない）。
@@ -296,13 +310,35 @@ async function moveHistory(
   }
 }
 
-// エディタ関連の初期状態（空タブ 1 枚）。
-function freshEditorState(): Pick<
+type DeskState = Pick<
   WorkspaceState,
-  'files' | 'tabs' | 'activeTabId' | 'pendingReveal'
-> {
-  const tab = newTab()
-  return { files: {}, tabs: [tab], activeTabId: tab.id, pendingReveal: null }
+  | 'desks'
+  | 'deskCounter'
+  | 'activeDeskId'
+  | 'exitedDesks'
+  | 'files'
+  | 'tabs'
+  | 'activeTabIds'
+  | 'pendingReveal'
+>
+
+// デスクとエディタの初期状態。保存済みの構成があればそのデスクを並べ、各デスクは空タブ 1 枚から始める。
+// 開いていたファイルは、この後 restoreDeskFiles が読み込む。
+function freshDeskState(saved: SavedDesks | null): DeskState {
+  const desks: Desk[] = saved
+    ? saved.desks.map(({ id, num, name }) => ({ id, num, name }))
+    : [makeDesk(1)]
+  const tabs = desks.map((d) => newTab(d.id))
+  return {
+    desks,
+    deskCounter: saved?.counter ?? 1,
+    activeDeskId: saved?.activeId ?? desks[0].id,
+    exitedDesks: {},
+    files: {},
+    tabs,
+    activeTabIds: Object.fromEntries(tabs.map((t) => [t.deskId, t.id])),
+    pendingReveal: null
+  }
 }
 
 // openFolder / openFolderByPath の結果をストアに反映する共通処理。
@@ -314,16 +350,19 @@ async function applyOpenResult(
 ): Promise<void> {
   if (!result) return
   const rootChildren = await window.api.readDir({ relPath: '' })
+  const saved = loadDesks(result.root)
   // 空のエディタ状態へ切り替わる間は保存しない（前回の保存内容を空で上書きしないため）。
-  // 解除は restoreEditorSession の finally で行う。
-  restoringEditor = true
+  // 解除は restoreDeskFiles の finally で行う。
+  restoringDesks = true
+  const seq = ++restoreSeq
   set({
     root: result.root,
     rootName: result.name,
     childrenByDir: { '': rootChildren },
     expandedDirs: new Set(),
-    // 別フォルダに切り替えたらエディタは 1 枚の空タブに戻す（ファイル履歴もタブごとリセット）。
-    ...freshEditorState(),
+    // そのフォルダのデスク構成に切り替える（ファイル履歴もタブごとリセット）。
+    // root と同時に差し替え、再マウントされるターミナルが正しいデスクで起動するようにする。
+    ...freshDeskState(saved),
     // 最近開いたファイルは root ごとに管理する。切り替え直後は空にし、直後の loadRecentFiles で埋める。
     recentFiles: [],
     // ブックマークも root ごとに管理する。切り替え直後は空にし、直後の loadBookmarks で埋める。
@@ -335,86 +374,75 @@ async function applyOpenResult(
     // 「変更ファイルのみ表示」設定もプロジェクト固有に切り替える。
     showOnlyChanged: loadShowOnlyChanged(result.root)
   })
-  await restoreEditorSession(result.root, get, set)
-}
-
-// エディタのタブ構成（開いているファイル）の保存形式。
-interface SavedEditorSession {
-  // タブ順の relPath（空タブは含めない）。
-  paths: string[]
-  // アクティブだったタブの relPath。
-  active: string | null
+  await restoreDeskFiles(saved, seq, get, set)
 }
 
 // 復元中（および root 切替の途中）は保存を止めるフラグ。
-let restoringEditor = false
+let restoringDesks = false
+// 最新の復元を識別する連番。別のフォルダを開いたら、古い復元は中止する。
+let restoreSeq = 0
 
-// エディタのタブ構成の localStorage キー。全アプリタブが localStorage を共有するため root ごとに分ける。
-function editorSessionKey(root: string): string {
-  return `editor-session:${root}`
+// 現在のデスク構成（各デスクの開いているファイルを含む）を保存する。
+function persistDesks(state: WorkspaceState): void {
+  if (!state.root || restoringDesks) return
+  saveDesks(state.root, {
+    counter: state.deskCounter,
+    activeId: state.activeDeskId,
+    desks: state.desks.map((desk) => {
+      const tabs = state.tabs.filter((t) => t.deskId === desk.id)
+      return {
+        ...desk,
+        paths: tabs.map((t) => t.relPath).filter((r): r is string => r != null),
+        active: tabs.find((t) => t.id === state.activeTabIds[desk.id])?.relPath ?? null
+      }
+    })
+  })
 }
 
-function loadEditorSession(root: string): SavedEditorSession | null {
-  try {
-    const raw = localStorage.getItem(editorSessionKey(root))
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<SavedEditorSession>
-    if (!Array.isArray(parsed.paths)) return null
-    const paths = parsed.paths.filter((p): p is string => typeof p === 'string')
-    return { paths, active: typeof parsed.active === 'string' ? parsed.active : null }
-  } catch {
-    return null
-  }
-}
-
-// 現在のエディタのタブ構成を保存する。
-function persistEditorSession(state: {
-  root: string | null
-  tabs: EditorTab[]
-  activeTabId: string
-}): void {
-  if (!state.root || restoringEditor) return
-  const paths = state.tabs.map((t) => t.relPath).filter((r): r is string => r != null)
-  const active = state.tabs.find((t) => t.id === state.activeTabId)?.relPath ?? null
-  try {
-    localStorage.setItem(editorSessionKey(state.root), JSON.stringify({ paths, active }))
-  } catch {
-    // 保存できなくても動作には影響しない。
-  }
-}
-
-// 前回開いていたファイルをタブとして開き直す（再起動・アップデート後の復元）。
+// 各デスクで前回開いていたファイルを開き直す（再起動・アップデート後の復元）。表示中のデスクから読む。
 // 存在しなくなったファイルは黙って飛ばす。内容はディスクから読み直すため、未保存の編集は復元しない。
-async function restoreEditorSession(
-  root: string,
+async function restoreDeskFiles(
+  saved: SavedDesks | null,
+  seq: number,
   get: () => WorkspaceState,
   set: StateSetter
 ): Promise<void> {
   try {
-    const saved = loadEditorSession(root)
     if (!saved) return
-    let first = true
-    for (const relPath of saved.paths) {
-      // 復元の途中で別フォルダに切り替えられたら中止する。
-      if (get().root !== root) return
-      try {
-        // 最初の 1 枚は初期の空タブを置き換え、以降は新しいタブを右へ足していく。
-        await openFileInternal(relPath, baseName(relPath), get, set, {
-          newTab: !first,
-          restore: true
-        })
-      } catch {
-        // 削除・移動されたファイルは飛ばす。
-        continue
+    const ordered = [...saved.desks].sort(
+      (a, b) => Number(b.id === saved.activeId) - Number(a.id === saved.activeId)
+    )
+    for (const desk of ordered) {
+      let first = true
+      for (const relPath of desk.paths) {
+        // 復元の途中で別フォルダに切り替えられたら中止する。
+        if (seq !== restoreSeq) return
+        try {
+          // 最初の 1 枚は初期の空タブを置き換え、以降は新しいタブを右へ足していく。
+          await openFileInternal(relPath, baseName(relPath), get, set, {
+            deskId: desk.id,
+            newTab: !first,
+            restore: true
+          })
+        } catch {
+          // 削除・移動されたファイルは飛ばす。
+          continue
+        }
+        if (get().tabs.some((t) => t.deskId === desk.id && t.relPath === relPath)) first = false
       }
-      if (get().tabs.some((t) => t.relPath === relPath)) first = false
+      const activeTab = get().tabs.find(
+        (t) => t.deskId === desk.id && t.relPath != null && t.relPath === desk.active
+      )
+      if (activeTab) {
+        set((state) => ({ activeTabIds: { ...state.activeTabIds, [desk.id]: activeTab.id } }))
+      }
     }
-    const activeTab = get().tabs.find((t) => t.relPath != null && t.relPath === saved.active)
-    if (activeTab) set({ activeTabId: activeTab.id })
   } finally {
-    restoringEditor = false
-    // 復元結果（飛ばしたファイルを除いた構成）を保存し直す。
-    persistEditorSession(useWorkspaceStore.getState())
+    if (seq === restoreSeq) {
+      restoringDesks = false
+      // 復元結果（飛ばしたファイルを除いた構成）を保存し直す。
+      persistDesks(useWorkspaceStore.getState())
+    }
   }
 }
 
@@ -435,10 +463,20 @@ interface WorkspaceState {
   // 開いているファイルのバッファ（relPath → 内容）。複数のタブが同じファイルを指しても 1 つを共有する。
   files: Record<string, OpenFile>
 
-  // 中央のエディタタブ（左から順）。基本は 1 枚で、新しいタブで開くと 2 枚以上になる。常に 1 枚以上ある。
+  // デスク（左から順）。常に 1 つ以上ある。
+  desks: Desk[]
+  // デスク連番の現在値。
+  deskCounter: number
+  // 表示中のデスク。エクスプローラー等から開くファイルはこのデスクに入る。
+  activeDeskId: string
+  // シェルが終了しているデスク。
+  exitedDesks: Record<string, boolean>
+
+  // 全デスクのエディタタブ。デスク内では左から順に並ぶ。
+  // 基本は 1 デスクにつき 1 枚で、新しいタブで開くと 2 枚以上になる。常に 1 枚以上ある。
   tabs: EditorTab[]
-  // 表示中（アクティブ）のタブ。エクスプローラー等から開くファイルの表示先（置き換え対象）になる。
-  activeTabId: string
+  // デスクごとの表示中タブ。そのデスクで開くファイルの表示先（置き換え対象）になる。
+  activeTabIds: Record<string, string>
 
   // エディタへ渡す「この行・列へジャンプして選択せよ」という指示（検索結果クリック等）。
   // MonacoEditor が seq の変化を検知して反映する。未指定は null。
@@ -497,10 +535,21 @@ interface WorkspaceState {
   // タブのファイル履歴を 1 つ戻る / 進む。端にいるときは何もしない。
   goBack: (tabId: string) => Promise<void>
   goForward: (tabId: string) => Promise<void>
-  // タブを閉じる（最後の 1 枚は閉じられない）。そのタブだけが持つ未保存の変更があれば確認する。
+  // タブを閉じる（デスク内の最後の 1 枚は閉じられない）。そのタブだけが持つ未保存の変更があれば確認する。
   closeTab: (tabId: string) => void
-  // アクティブタブを切り替える。
+  // タブが属するデスクのアクティブタブを切り替える。
   setActiveTab: (tabId: string) => void
+  // 空のデスクを末尾に追加して切り替える。
+  addDesk: () => void
+  // デスクを閉じる（最後の 1 つは閉じられない）。未保存の変更が失われる場合は確認する。
+  // 閉じなかった場合は false。
+  closeDesk: (deskId: string) => boolean
+  setActiveDesk: (deskId: string) => void
+  // 空文字なら名前を外して連番表示に戻す。
+  renameDesk: (deskId: string, name: string) => void
+  // デスクを from の位置から to の位置へ並べ替える。
+  moveDesk: (from: number, to: number) => void
+  setDeskExited: (deskId: string, exited: boolean) => void
   // エディタの編集内容を反映する。
   updateContent: (relPath: string, content: string) => void
   // 指定ファイルを保存する。binary / 未オープン / 未変更時は何もしない。
@@ -529,7 +578,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   rootName: null,
   childrenByDir: {},
   expandedDirs: new Set(),
-  ...freshEditorState(),
+  ...freshDeskState(null),
   fileOpenSeq: 0,
   recentFolders: [],
   recentFiles: [],
@@ -687,11 +736,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   // タブを閉じる。そのタブでしか開いていない dirty なファイルは、破棄してよいか確認する。
   closeTab: (tabId: string) => {
-    const { tabs, files, activeTabId } = get()
-    if (tabs.length <= 1) return
-    const index = tabs.findIndex((p) => p.id === tabId)
-    if (index === -1) return
-    const closing = tabs[index]
+    const { tabs, files, activeTabIds } = get()
+    const closing = tabs.find((p) => p.id === tabId)
+    if (!closing) return
+    const deskTabs = tabs.filter((p) => p.deskId === closing.deskId)
+    if (deskTabs.length <= 1) return
     const remaining = tabs.filter((p) => p.id !== tabId)
     const file = closing.relPath ? files[closing.relPath] : null
     const stillShown =
@@ -700,21 +749,96 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       const ok = window.confirm(`${file.name} には未保存の変更があります。破棄して閉じますか？`)
       if (!ok) return
     }
-    // アクティブを閉じたときは、隣（右、なければ左）のタブへ移す。
-    const nextActive =
-      activeTabId === tabId ? (remaining[index] ?? remaining[index - 1]).id : activeTabId
+    // アクティブを閉じたときは、同じデスクの隣（右、なければ左）のタブへ移す。
+    const index = deskTabs.findIndex((p) => p.id === tabId)
+    const neighbor = deskTabs[index + 1] ?? deskTabs[index - 1]
     set({
       tabs: remaining,
-      activeTabId: nextActive,
+      activeTabIds:
+        activeTabIds[closing.deskId] === tabId
+          ? { ...activeTabIds, [closing.deskId]: neighbor.id }
+          : activeTabIds,
       files: pruneFiles(files, remaining)
     })
   },
 
   // アクティブタブを切り替える。変化がなければ何もしない（不要な再描画を避ける）。
   setActiveTab: (tabId: string) => {
-    if (get().activeTabId === tabId) return
-    if (!get().tabs.some((p) => p.id === tabId)) return
-    set({ activeTabId: tabId })
+    const { tabs, activeTabIds } = get()
+    const tab = tabs.find((p) => p.id === tabId)
+    if (!tab || activeTabIds[tab.deskId] === tabId) return
+    set({ activeTabIds: { ...activeTabIds, [tab.deskId]: tabId } })
+  },
+
+  addDesk: () => {
+    const { desks, deskCounter, tabs, activeTabIds } = get()
+    const desk = makeDesk(deskCounter + 1)
+    const tab = newTab(desk.id)
+    set({
+      desks: [...desks, desk],
+      deskCounter: desk.num,
+      activeDeskId: desk.id,
+      tabs: [...tabs, tab],
+      activeTabIds: { ...activeTabIds, [desk.id]: tab.id }
+    })
+  },
+
+  closeDesk: (deskId: string) => {
+    const { desks, activeDeskId, tabs, files, activeTabIds, exitedDesks } = get()
+    const index = desks.findIndex((d) => d.id === deskId)
+    if (desks.length <= 1 || index === -1) return false
+    const remainingTabs = tabs.filter((t) => t.deskId !== deskId)
+    const nextFiles = pruneFiles(files, remainingTabs)
+    // このデスクでしか開いていない dirty なファイルは、閉じると失われる。
+    const lost = Object.values(files).filter((f) => isDirty(f) && !nextFiles[f.relPath])
+    if (lost.length > 0) {
+      const names = lost.map((f) => f.name).join('、')
+      const ok = window.confirm(
+        `${names} には未保存の変更があります。破棄してデスクを閉じますか？`
+      )
+      if (!ok) return false
+    }
+    const remaining = desks.filter((d) => d.id !== deskId)
+    const nextActiveTabIds = { ...activeTabIds }
+    delete nextActiveTabIds[deskId]
+    const nextExited = { ...exitedDesks }
+    delete nextExited[deskId]
+    set({
+      desks: remaining,
+      // 表示中を閉じたら、隣（できるだけ右、無ければ左）のデスクへ移す。
+      activeDeskId:
+        activeDeskId === deskId
+          ? remaining[Math.min(index, remaining.length - 1)].id
+          : activeDeskId,
+      tabs: remainingTabs,
+      activeTabIds: nextActiveTabIds,
+      exitedDesks: nextExited,
+      files: nextFiles
+    })
+    return true
+  },
+
+  setActiveDesk: (deskId: string) => {
+    const { desks, activeDeskId } = get()
+    if (activeDeskId === deskId || !desks.some((d) => d.id === deskId)) return
+    set({ activeDeskId: deskId })
+  },
+
+  renameDesk: (deskId: string, name: string) => {
+    const trimmed = name.trim() || undefined
+    set({ desks: get().desks.map((d) => (d.id === deskId ? { ...d, name: trimmed } : d)) })
+  },
+
+  moveDesk: (from: number, to: number) => {
+    const desks = [...get().desks]
+    if (from === to || !desks[from]) return
+    const [moved] = desks.splice(from, 1)
+    desks.splice(to, 0, moved)
+    set({ desks })
+  },
+
+  setDeskExited: (deskId: string, exited: boolean) => {
+    set({ exitedDesks: { ...get().exitedDesks, [deskId]: exited } })
   },
 
   // エディタの編集内容をストアに反映する。
@@ -912,9 +1036,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   }
 }))
 
-// エディタのタブ構成が変わるたびに保存する（アプリ更新・再起動で復元するため）。
+// デスクやエディタのタブ構成が変わるたびに保存する（アプリ更新・再起動で復元するため）。
 useWorkspaceStore.subscribe((state, prev) => {
-  if (state.root !== prev.root || state.tabs !== prev.tabs || state.activeTabId !== prev.activeTabId) {
-    persistEditorSession(state)
+  if (
+    state.root !== prev.root ||
+    state.desks !== prev.desks ||
+    state.activeDeskId !== prev.activeDeskId ||
+    state.tabs !== prev.tabs ||
+    state.activeTabIds !== prev.activeTabIds
+  ) {
+    persistDesks(state)
   }
 })

@@ -218,8 +218,19 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
-/* ターミナルのタブ列。ヘッダー左側に並べ、はみ出したら横スクロールさせる。 */
-.terminal-tabs {
+/* デスクの切り替えバー。エディタとターミナルの両方の上に置き、2 つがセットであることを示す。 */
+.desk-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 8px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+}
+
+/* デスクのタブ列。はみ出したら横スクロールさせる。 */
+.desk-tabs {
   display: flex;
   align-items: center;
   gap: 2px;
@@ -228,12 +239,12 @@ body {
   /* スクロールバーは出さず、必要時のみ内部でスクロールできれば十分。 */
   scrollbar-width: none;
 }
-.terminal-tabs::-webkit-scrollbar {
+.desk-tabs::-webkit-scrollbar {
   display: none;
 }
 
-/* タブ 1 つ。番号と閉じるボタンを横並びにする。 */
-.terminal-tab {
+/* タブ 1 つ。名前と閉じるボタンを横並びにする。 */
+.desk-tab {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
@@ -251,16 +262,16 @@ body {
 }
 
 /* ドラッグ並べ替え中: 動かしているタブは薄くし、挿入位置にアクセント色の線を出す。 */
-.terminal-tab {
+.desk-tab {
   position: relative;
 }
 
-.terminal-tab.dragging {
+.desk-tab.dragging {
   opacity: 0.4;
 }
 
-.terminal-tab.drop-before::before,
-.terminal-tab.drop-after::after {
+.desk-tab.drop-before::before,
+.desk-tab.drop-after::after {
   content: '';
   position: absolute;
   top: 0;
@@ -269,32 +280,32 @@ body {
   background: var(--accent);
 }
 
-.terminal-tab.drop-before::before {
+.desk-tab.drop-before::before {
   left: -2px;
 }
 
-.terminal-tab.drop-after::after {
+.desk-tab.drop-after::after {
   right: -2px;
 }
 
-.terminal-tab:hover {
+.desk-tab:hover {
   background: #2d2d2d;
   color: var(--fg);
 }
 
 /* アクティブなタブはファイルエクスプローラーの選択行（.tree-row.active）と同じ青で示す。 */
-.terminal-tab.active {
+.desk-tab.active {
   background: #094771;
   color: var(--fg);
 }
 
 /* アクティブタブの上にホバーしても選択色を保つ（hover の暗いグレーで上書きしない）。 */
-.terminal-tab.active:hover {
+.desk-tab.active:hover {
   background: #094771;
   color: var(--fg);
 }
 
-.terminal-tab-label {
+.desk-tab-label {
   white-space: nowrap;
   /* 長い名前を付けてもタブ列を占領しないよう、一定幅で省略する（全体はツールチップで読める）。 */
   max-width: 140px;
@@ -303,7 +314,7 @@ body {
 }
 
 /* タブ名のインライン編集欄。タブの高さに収め、確定前であることがわかる枠を付ける。 */
-.terminal-tab-rename {
+.desk-tab-rename {
   width: 110px;
   height: 18px;
   padding: 0 4px;
@@ -317,8 +328,8 @@ body {
 }
 
 /* 操作待ち（ベルが鳴ったが未確認）マーク。番号の左に琥珀色の丸を置く。
-   通知を閉じても、このサブタブを開くまで残す。 */
-.terminal-tab-attention {
+   通知を閉じても、このデスクを開くまで残す。 */
+.desk-tab-attention {
   flex: 0 0 auto;
   width: 6px;
   height: 6px;
@@ -327,7 +338,7 @@ body {
 }
 
 /* タブ内の閉じるボタン。 */
-.terminal-tab-close {
+.desk-tab-close {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -343,13 +354,13 @@ body {
   cursor: pointer;
 }
 
-.terminal-tab-close:hover {
+.desk-tab-close:hover {
   background: #444;
   color: var(--fg);
 }
 
 /* タブを追加する + ボタン。 */
-.terminal-tab-add {
+.desk-tab-add {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -367,12 +378,12 @@ body {
   cursor: pointer;
 }
 
-.terminal-tab-add:hover:not(:disabled) {
+.desk-tab-add:hover:not(:disabled) {
   background: #333;
   color: var(--fg);
 }
 
-.terminal-tab-add:disabled {
+.desk-tab-add:disabled {
   opacity: 0.4;
   cursor: default;
 }
@@ -936,8 +947,15 @@ body {
 }
 
 /* ヘッダー相当 % を実測するためのラッパ。親 Panel を埋める。 */
-.work-area {
+.work-column {
+  display: flex;
+  flex-direction: column;
   height: 100%;
+}
+
+.work-area {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 /* Editor / Terminal をまとめる内側グループは親 Panel を埋める */

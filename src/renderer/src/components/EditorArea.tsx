@@ -4,20 +4,25 @@ import EditorPane from './EditorPane'
 // 中央のエディタ領域。基本は 1 枚（タブバーは出さず従来と同じ見た目）で、
 // エクスプローラーの ⌥クリック / 右クリックの「新しいタブで開く」で 2 枚以上になり、
 // タブバーが現れて切り替えられる。
-// 非アクティブなタブもマウントしたまま隠す。表示モード（Edit/Preview）・スクロール・
+// 表示するのは現在のデスクのタブ。
+// 非アクティブなタブ（他のデスクを含む）もマウントしたまま隠す。表示モード（Edit/Preview）・スクロール・
 // カーソル・undo 履歴・未保存の編集を、切り替えても保つため。
 function EditorArea({ onClose }: { onClose: () => void }): JSX.Element {
   const tabs = useWorkspaceStore((s) => s.tabs)
   const files = useWorkspaceStore((s) => s.files)
-  const activeTabId = useWorkspaceStore((s) => s.activeTabId)
+  const activeDeskId = useWorkspaceStore((s) => s.activeDeskId)
+  const activeTabId = useWorkspaceStore((s) => s.activeTabIds[s.activeDeskId])
   const setActiveTab = useWorkspaceStore((s) => s.setActiveTab)
   const closeTab = useWorkspaceStore((s) => s.closeTab)
 
+  // タブバーに出すのは表示中のデスクのタブだけ。
+  const deskTabs = tabs.filter((t) => t.deskId === activeDeskId)
+
   return (
     <div className="editor-area">
-      {tabs.length > 1 && (
+      {deskTabs.length > 1 && (
         <div className="editor-tabs" role="tablist">
-          {tabs.map((tab) => {
+          {deskTabs.map((tab) => {
             const file = tab.relPath ? files[tab.relPath] : null
             const active = tab.id === activeTabId
             return (
@@ -60,6 +65,7 @@ function EditorArea({ onClose }: { onClose: () => void }): JSX.Element {
           })}
         </div>
       )}
+      {/* 本体は全デスク分をマウントし、表示中の 1 枚だけを見せる。 */}
       <div className="editor-tab-bodies">
         {tabs.map((tab) => (
           <div

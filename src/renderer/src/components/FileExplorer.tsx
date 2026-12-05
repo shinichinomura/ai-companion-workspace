@@ -629,7 +629,7 @@ function FileExplorer(): JSX.Element {
   )
 
   // アクティブなターミナルへ `@パス` 参照を挿入する関数（TerminalPane が登録）。
-  const insertMention = useTerminalBridge((s) => s.insertMention)
+  const insertMention = useTerminalBridge((s) => s.actions?.insertMention)
 
   // メニューの各項目。対象ノードに対する操作を組み立てる。
   const menuItems = useMemo<MenuItem[]>(() => {

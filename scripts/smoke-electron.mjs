@@ -89,7 +89,7 @@ try {
   await renderer.locator('.monaco-container').click()
   await renderer.keyboard.press('ControlOrMeta+a')
   await renderer.keyboard.type('# Edited in tab\n')
-  assert.equal(await renderer.locator('.dirty-indicator').count(), 1)
+  assert.equal(await renderer.locator('.pane-header .dirty-indicator:visible').count(), 1)
   // ⌥クリックで data.csv を新しいタブで開く。
   await renderer.getByText('data.csv', { exact: true }).first().click({ modifiers: ['Alt'] })
   await waitFor(async () => (await tabs.count()) === 2, '新しいタブで開く')

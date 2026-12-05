@@ -6,6 +6,7 @@
 
 Claude Code を使ったローカルプロジェクト作業を支援する **Mac 向け Electron デスクトップアプリ**。
 ファイルエクスプローラー + エディタ/ビューワー + Markdown プレビュー + 統合ターミナルの 3 ペイン構成。
+エディタとターミナルは 1 組の「**デスク**」として扱い、プロジェクトタブ内に複数持てる（spec 2.1。型と保存形式は [src/renderer/src/store/desk.ts](src/renderer/src/store/desk.ts)。デスク id はターミナル id を兼ねる）。
 
 アプリ名は **Noetelier**（ノエトリエ。Noēsis〈希: 思惟〉+ Atelier =「思惟の工房」）。bundle id は `com.nomura.noetelier`。
 

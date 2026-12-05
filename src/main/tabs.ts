@@ -218,17 +218,17 @@ function closeTab(id: number): void {
 const BELL_THROTTLE_MS = 2000
 const lastBellAt = new Map<string, number>()
 
-// 各アプリタブ（webContents.id）で現在アクティブなターミナル（サブタブ）の id。
+// 各アプリタブ（webContents.id）で現在アクティブなターミナル（デスク）の id。
 // renderer が切替のたびに報告する。これにより「今まさに見ているターミナルが鳴ったとき」だけ
 // 通知を抑制でき、同じアプリタブ内でも非アクティブなターミナルのベルは通知できる。
 const activeTerminalByWc = new Map<number, string>()
 
 // 各アプリタブ（webContents.id）ごとの「未確認（ベルが鳴ったがまだ見ていない）ターミナル id」の集合。
 // OS 通知を閉じても、そのターミナルを実際に見るまで印を残し続けるための状態。
-// 見た（フォーカス済み＋アクティブアプリタブ＋アクティブサブタブ）時点で該当 id を取り除く。
+// 見た（フォーカス済み＋アクティブアプリタブ＋アクティブデスク）時点で該当 id を取り除く。
 const unreadTerminals = new Map<number, Set<string>>()
 
-// 指定アプリタブの未確認ターミナル id 一覧を、そのタブの renderer に push する（サブタブの印用）。
+// 指定アプリタブの未確認ターミナル id 一覧を、そのタブの renderer に push する（デスクの印用）。
 function pushUnreadToTab(wcId: number): void {
   const tab = tabs.find((t) => t.id === wcId)
   if (!tab || tab.view.webContents.isDestroyed()) return
@@ -252,7 +252,7 @@ function markTerminalUnread(wcId: number, terminalId: string): void {
 
 // 指定アプリタブを「今まさに見ている」なら、その時アクティブなターミナルの未確認印を消す。
 // 見ている条件＝ウィンドウフォーカス済み かつ そのアプリタブがアクティブ。
-// アプリタブ切替・サブタブ切替・ウィンドウ復帰の各契機から呼ぶ。
+// アプリタブ切替・デスク切替・ウィンドウ復帰の各契機から呼ぶ。
 function clearUnreadIfViewing(wcId: number): void {
   if (!win || win.isDestroyed()) return
   if (!win.isFocused() || activeId !== wcId) return
@@ -266,7 +266,7 @@ function clearUnreadIfViewing(wcId: number): void {
 }
 
 // ターミナルでベルが鳴ったときの処理。ユーザーが「今まさにそのターミナルを見ている」とき
-// （ウィンドウフォーカス済み かつ アクティブアプリタブ かつ そのターミナルがアクティブなサブタブ）
+// （ウィンドウフォーカス済み かつ アクティブアプリタブ かつ そのターミナルがアクティブなデスク）
 // だけ通知を抑制する。それ以外（別アプリタブ／別ウィンドウ／別アプリ／同じアプリタブの非アクティブな
 // 別ターミナル）は、アプリ自体がアクティブでも OS 通知を出す。クリックで発生元アプリタブ＋
 // 発生元ターミナルへ復帰できるようにする。
@@ -280,7 +280,7 @@ function handleTerminalBell(wcId: number, terminalId: string, label: string): vo
     win.isFocused() && activeId === wcId && activeTerminalByWc.get(wcId) === terminalId
   if (viewingThisTerminal) return
 
-  // 未確認の印を立てる。OS 通知を閉じても、そのターミナルを見るまでタブ／サブタブに残す。
+  // 未確認の印を立てる。OS 通知を閉じても、そのターミナルを見るまでタブ／デスクに残す。
   // スロットルや通知可否より前に行い、通知が出なくても印は必ず立てる。
   markTerminalUnread(wcId, terminalId)
 
@@ -298,7 +298,7 @@ function handleTerminalBell(wcId: number, terminalId: string, label: string): vo
     silent: false
   })
   // 通知クリックでウィンドウを前面に出し、該当アプリタブへ切り替え、さらにその中の
-  // 発生元ターミナル（サブタブ）をアクティブにするよう renderer へ促す。
+  // 発生元ターミナル（デスク）をアクティブにするよう renderer へ促す。
   notification.on('click', () => {
     if (!win || win.isDestroyed()) return
     if (win.isMinimized()) win.restore()
@@ -395,7 +395,7 @@ export function createMainWindow(): void {
   // ウィンドウのリサイズに追従してアクティブビューを配置し直す。
   win.on('resize', layout)
   // ウィンドウが前面に戻ったら、今見えているターミナルが未確認だった場合は印を消す。
-  // （アプリタブ・サブタブは変わらないままフォーカスだけ戻る経路をここで拾う。）
+  // （アプリタブ・デスクは変わらないままフォーカスだけ戻る経路をここで拾う。）
   win.on('focus', () => {
     if (activeId !== null) clearUnreadIfViewing(activeId)
   })
@@ -456,7 +456,7 @@ export function registerTabHandlers(): void {
   ipcMain.on(IpcChannel.TerminalBell, (e, msg: TerminalBellMessage) =>
     handleTerminalBell(e.sender.id, msg.id, msg.label)
   )
-  // 各アプリタブが、現在アクティブなターミナル（サブタブ）の id を報告する。
+  // 各アプリタブが、現在アクティブなターミナル（デスク）の id を報告する。
   // 報告後、そのターミナルを今まさに見ているなら未確認の印を消す。
   ipcMain.on(IpcChannel.TerminalActiveChanged, (e, msg: TerminalActiveChangedMessage) => {
     activeTerminalByWc.set(e.sender.id, msg.id)

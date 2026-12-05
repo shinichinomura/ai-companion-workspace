@@ -86,13 +86,13 @@ export const IpcChannel = {
   // claude CLI が操作待ち（入力・許可待ち）になると鳴らすベルを拾う用途。どのターミナルが
   // 鳴らしたかを id で示し、通知クリック時にそのターミナルへ復帰できるようにする。
   TerminalBell: 'terminal:bell',
-  // M→R push: ベル通知のクリックで、該当ターミナル（サブタブ）をアクティブにするよう促す。
+  // M→R push: ベル通知のクリックで、該当ターミナル（デスク）をアクティブにするよう促す。
   TerminalActivate: 'terminal:activate',
-  // R→M send: そのアプリタブで現在アクティブなターミナル（サブタブ）の id を報告する。
+  // R→M send: そのアプリタブで現在アクティブなターミナル（デスク）の id を報告する。
   // main は「今まさに見ているターミナルが鳴ったときだけ」通知を抑制するために使う。
   TerminalActiveChanged: 'terminal:active-changed',
   // M→R push: このアプリタブ内で「ベルが鳴ったがまだ見ていない（未確認）」ターミナルの id 一覧。
-  // 通知を閉じても、そのターミナルを開くまではサブタブに印を出し続けるために使う。
+  // 通知を閉じても、そのターミナルを開くまではデスクに印を出し続けるために使う。
   TerminalUnread: 'terminal:unread'
 } as const
 
@@ -559,10 +559,10 @@ export interface WorkspaceApi {
   notifyTerminalBell: (msg: TerminalBellMessage) => void
   // ベル通知のクリックで発生元ターミナルへ復帰する指示を購読する。返り値は購読解除関数。
   onActivateTerminal: (cb: (id: string) => void) => () => void
-  // 現在アクティブなターミナル（サブタブ）の id を main に報告する。通知抑制の判定に使う。
+  // 現在アクティブなターミナル（デスク）の id を main に報告する。通知抑制の判定に使う。
   reportActiveTerminal: (id: string) => void
   // このアプリタブ内で未確認（ベルが鳴ったが未表示）のターミナル id 一覧を購読する。
-  // 該当サブタブに印を出すために使う。返り値は購読解除関数。
+  // 該当デスクに印を出すために使う。返り値は購読解除関数。
   onTerminalUnread: (cb: (ids: string[]) => void) => () => void
   // drag & drop された File の OS 上の絶対パスを得る（Electron 32+ で File.path が廃止されたため）。
   getPathForFile: (file: File) => string

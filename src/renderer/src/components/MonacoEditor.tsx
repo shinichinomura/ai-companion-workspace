@@ -76,8 +76,13 @@ function MonacoEditor({
       onChangeRef.current(editor.getValue())
     })
     // Cmd+S（macOS）/ Ctrl+S で保存。
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-      onSaveRef.current()
+    // addCommand はキー割り当てが全エディタで共有され、最後に生成した 1 つが勝ってしまうため、
+    // エディタごとに有効な addAction を使う（デスクやエディタタブで複数同時にマウントされる）。
+    editor.addAction({
+      id: 'noetelier.save',
+      label: '保存',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
+      run: () => onSaveRef.current()
     })
 
     return () => {
@@ -131,7 +136,10 @@ function MonacoEditor({
   useEffect(() => {
     const editor = editorRef.current
     if (editor && editor.getValue() !== value) {
+      // 同じファイルを別のデスクで編集した場合もここに来る。カーソルとスクロール位置は保つ。
+      const viewState = editor.saveViewState()
       editor.setValue(value)
+      if (viewState) editor.restoreViewState(viewState)
     }
   }, [value])
 

@@ -5,6 +5,7 @@ import FileExplorer from './components/FileExplorer'
 import SearchPane from './components/SearchPane'
 import EditorArea from './components/EditorArea'
 import TerminalPane from './components/TerminalPane'
+import DeskBar from './components/DeskBar'
 import SettingsModal from './components/SettingsModal'
 import { useWorkspaceStore } from './store/workspace'
 import { useSettingsStore } from './store/settings'
@@ -438,20 +439,23 @@ function App(): JSX.Element {
                 key を付けて再マウントすると Terminal の PTY が破棄されてしまうため、
                 direction prop の変更だけで切り替える（v2 は再マウント不要。サイズは % で保持され方向を変えても崩れない）。
                 ヘッダー相当 % を実測するため PanelGroup を div でラップして寸法を測る。 */}
-            <div className="work-area" ref={workRef}>
-              <PanelGroup
-                ref={workGroupRef}
-                direction={layout}
-                autoSaveId={`work-layout:${rootKey}`}
-                className="work-group"
-                onLayout={onWorkLayout}
-              >
-                {!terminalFirst && editorPanel}
-                {!terminalFirst && <PanelResizeHandle className="resize-handle" />}
-                {terminalPanel}
-                {terminalFirst && <PanelResizeHandle className="resize-handle" />}
-                {terminalFirst && editorPanel}
-              </PanelGroup>
+            <div className="work-column">
+              <DeskBar />
+              <div className="work-area" ref={workRef}>
+                <PanelGroup
+                  ref={workGroupRef}
+                  direction={layout}
+                  autoSaveId={`work-layout:${rootKey}`}
+                  className="work-group"
+                  onLayout={onWorkLayout}
+                >
+                  {!terminalFirst && editorPanel}
+                  {!terminalFirst && <PanelResizeHandle className="resize-handle" />}
+                  {terminalPanel}
+                  {terminalFirst && <PanelResizeHandle className="resize-handle" />}
+                  {terminalFirst && editorPanel}
+                </PanelGroup>
+              </div>
             </div>
           </Panel>
         </PanelGroup>
