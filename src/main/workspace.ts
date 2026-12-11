@@ -455,10 +455,19 @@ async function handleReadDir(
 
   const nodes: FileNode[] = []
   for (const entry of entries) {
-    const isDirectory = entry.isDirectory()
+    let isDirectory = entry.isDirectory()
+    // symlink は stat でリンク先を解決し、ディレクトリを指すならフォルダとして扱う
+    // （Google ドライブ等へのリンクをツリーで展開できるようにする）。
+    // リンク切れ・権限なしなど解決できないものはファイル扱いのまま表示する。
+    if (entry.isSymbolicLink()) {
+      try {
+        isDirectory = (await fs.stat(join(absDir, entry.name))).isDirectory()
+      } catch {
+        // 解決できないリンクはそのまま（ファイル扱い）。
+      }
+    }
     // ignore 対象のディレクトリは除外する。
     if (isDirectory && IGNORED_DIRS.has(entry.name)) continue
-    // symlink は MVP では辿らず、リンク自体をファイル扱いで表示する。
     const childRel = req.relPath ? `${req.relPath}/${entry.name}` : entry.name
     nodes.push({ relPath: childRel, name: entry.name, isDirectory })
   }
